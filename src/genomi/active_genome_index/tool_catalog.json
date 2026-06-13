@@ -1,0 +1,720 @@
+{
+  "capabilities": {
+    "active-genome-index": {
+      "title": "Active Genome Index Intake and Scans",
+      "start_when": "The user supplies a genome source or asks about selected Active Genome Index evidence.",
+      "skill_documents": [
+        "skills/active-genome-index/SKILL.md"
+      ],
+      "entry_operations": [
+        "active_genome_index.summarize"
+      ],
+      "operations": [
+        "active_genome_index.approve_access",
+        "active_genome_index.assign_user_genome",
+        "active_genome_index.build_reference_pass",
+        "active_genome_index.classify_callset_qc",
+        "active_genome_index.classify_genotype_support",
+        "active_genome_index.classify_region_callability",
+        "active_genome_index.clear_default_user",
+        "active_genome_index.clear_selection",
+        "active_genome_index.list",
+        "active_genome_index.remove",
+        "active_genome_index.rename_user",
+        "active_genome_index.revoke_access",
+        "active_genome_index.select_user",
+        "active_genome_index.set_default_user",
+        "active_genome_index.summarize"
+      ]
+    }
+  },
+  "operations": {
+    "active_genome_index.build_reference_pass": {
+      "capability": "active-genome-index",
+      "namespace": "active_genome_index",
+      "description": "Internal: append the gVCF reference-block tail (Phase B) to a variants_ready Active Genome Index and flip it to completed. Launched automatically as a background job by genomi.parse_source; not normally invoked by hand.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "agi_path": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "parallel_workers": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "agi_path"
+        ],
+        "additionalProperties": false
+      },
+      "skill": "skills/active-genome-index/SKILL.md",
+      "area": "active_genome_index",
+      "requires": [],
+      "produces": [
+        "active_genome_index_build_status"
+      ],
+      "context_optional": [],
+      "privacy_scope": "local_private",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "active_genome_index"
+      ],
+      "discovery_role": "internal_tool"
+    },
+    "active_genome_index.summarize": {
+      "capability": "active-genome-index",
+      "namespace": "active_genome_index",
+      "description": "Summarize local parse/readiness/evidence state for an Active Genome Index.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "agi_path": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "db": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "skill": "skills/active-genome-index/SKILL.md",
+      "area": "active_genome_index",
+      "requires": [],
+      "produces": [
+        "active_genome_index_summary",
+        "evidence_db_summary"
+      ],
+      "context_optional": [
+        "agi_path",
+        "db"
+      ],
+      "privacy_scope": "local_private",
+      "operation_scope": "read",
+      "mutating": false,
+      "external_io": [],
+      "data_access": [
+        "active_genome_index"
+      ],
+      "discovery_role": "entry_tool"
+    },
+    "active_genome_index.classify_callset_qc": {
+      "capability": "active-genome-index",
+      "namespace": "active_genome_index",
+      "description": "Classify genome callset shape, depth/quality field availability, and absence-claim boundaries using an Active Genome Index.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "db": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "agi_path": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "output": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "genome_build": {
+            "$ref": "#/schema_fragments/properties/genome_build_auto_contextual"
+          },
+          "scan_records": {
+            "type": "integer",
+            "default": 1000
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "skill": "skills/active-genome-index/SKILL.md",
+      "area": "active_genome_index",
+      "requires": [
+        "approved_active_genome_index"
+      ],
+      "produces": [
+        "sample_qc"
+      ],
+      "context_optional": [
+        "db",
+        "agi_path",
+        "genome_build"
+      ],
+      "privacy_scope": "local_private",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "active_genome_index"
+      ],
+      "discovery_role": "focused_tool"
+    },
+    "active_genome_index.classify_genotype_support": {
+      "capability": "active-genome-index",
+      "namespace": "active_genome_index",
+      "description": "Classify whether one exact allele has enough sample support to be used in a personal interpretation.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "db": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "agi_path": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "output": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "genome_build": {
+            "$ref": "#/schema_fragments/properties/genome_build_auto_contextual"
+          },
+          "reference_fasta": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "min_depth": {
+            "type": "integer",
+            "default": 10
+          },
+          "min_gq": {
+            "$ref": "#/schema_fragments/properties/limit_20"
+          }
+        },
+        "required": [
+          "chrom",
+          "pos",
+          "ref",
+          "alt"
+        ],
+        "additionalProperties": false,
+        "x_genomi_property_groups": [
+          "variant_locus"
+        ]
+      },
+      "skill": "skills/variant-evidence/SKILL.md",
+      "area": "active_genome_index",
+      "requires": [
+        "approved_active_genome_index",
+        "allele"
+      ],
+      "produces": [
+        "genotype_support"
+      ],
+      "context_optional": [
+        "db",
+        "agi_path",
+        "reference_fasta",
+        "genome_build"
+      ],
+      "privacy_scope": "local_private",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "active_genome_index"
+      ],
+      "discovery_role": "focused_tool"
+    },
+    "active_genome_index.classify_region_callability": {
+      "capability": "active-genome-index",
+      "namespace": "active_genome_index",
+      "description": "Classify whether a region can support reference or absence claims.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "type": "string"
+          },
+          "db": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "agi_path": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "output": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "genome_build": {
+            "$ref": "#/schema_fragments/properties/genome_build_auto_contextual"
+          },
+          "min_depth": {
+            "type": "integer",
+            "default": 10
+          },
+          "min_covered_fraction": {
+            "type": "number",
+            "default": 0.95
+          },
+          "limit": {
+            "type": "integer",
+            "default": 5000
+          }
+        },
+        "required": [
+          "region"
+        ],
+        "additionalProperties": false
+      },
+      "skill": "skills/variant-evidence/SKILL.md",
+      "area": "active_genome_index",
+      "requires": [
+        "approved_active_genome_index",
+        "region"
+      ],
+      "produces": [
+        "callability"
+      ],
+      "context_optional": [
+        "db",
+        "agi_path",
+        "genome_build"
+      ],
+      "privacy_scope": "local_private",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "active_genome_index"
+      ],
+      "discovery_role": "focused_tool"
+    },
+    "active_genome_index.approve_access": {
+      "capability": "active-genome-index",
+      "namespace": "active_genome_index",
+      "description": "Record explicit user approval to read one resolved Active Genome Index for this session.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "approved_by_user": {
+            "type": "boolean"
+          },
+          "agi_id": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "nickname": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "approved_by_user"
+        ],
+        "additionalProperties": false
+      },
+      "skill": "SKILL.md",
+      "area": "context",
+      "requires": [],
+      "produces": [
+        "active_genome_index_access"
+      ],
+      "context_optional": [
+        "agi_id",
+        "source",
+        "user_id",
+        "nickname"
+      ],
+      "privacy_scope": "metadata_only",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "local_artifact_metadata",
+        "public_catalog_metadata"
+      ],
+      "discovery_role": "focused_tool"
+    },
+    "active_genome_index.revoke_access": {
+      "capability": "active-genome-index",
+      "namespace": "active_genome_index",
+      "description": "Revoke scoped Active Genome Index read approval for this session.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "agi_id": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "skill": "SKILL.md",
+      "area": "context",
+      "requires": [],
+      "produces": [
+        "active_genome_index_access"
+      ],
+      "context_optional": [
+        "agi_id"
+      ],
+      "privacy_scope": "metadata_only",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "local_artifact_metadata",
+        "public_catalog_metadata"
+      ],
+      "discovery_role": "focused_tool"
+    },
+    "active_genome_index.remove": {
+      "capability": "active-genome-index",
+      "namespace": "active_genome_index",
+      "description": "Remove confirmed Active Genome Index records, user profiles, and Genomi-owned local artifacts.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "confirmed_by_user": {
+            "type": "boolean"
+          },
+          "agi_id": {
+            "type": "string"
+          },
+          "agi_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "user_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "nickname": {
+            "type": "string"
+          },
+          "nicknames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "source": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/schema_fragments/properties/local_path"
+            }
+          },
+          "remove_artifacts": {
+            "$ref": "#/schema_fragments/properties/boolean_default_true"
+          }
+        },
+        "required": [
+          "confirmed_by_user"
+        ],
+        "additionalProperties": false
+      },
+      "skill": "skills/active-genome-index/SKILL.md",
+      "area": "context",
+      "requires": [
+        "confirmed_active_genome_index_or_user_targets"
+      ],
+      "produces": [
+        "active_genome_index_removal",
+        "user_profile_removal"
+      ],
+      "context_optional": [
+        "agi_id",
+        "agi_ids",
+        "user_id",
+        "user_ids",
+        "nickname",
+        "nicknames",
+        "source",
+        "sources"
+      ],
+      "privacy_scope": "metadata_only",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "local_artifact_metadata"
+      ],
+      "discovery_role": "focused_tool"
+    },
+    "active_genome_index.list": {
+      "capability": "active-genome-index",
+      "namespace": "active_genome_index",
+      "description": "List users and Active Genome Index records in one structured inventory.",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "skill": "skills/active-genome-index/SKILL.md",
+      "area": "context",
+      "requires": [],
+      "produces": [
+        "active_genome_index_records",
+        "user_registry_metadata"
+      ],
+      "context_optional": [],
+      "privacy_scope": "metadata_only",
+      "operation_scope": "read",
+      "mutating": false,
+      "external_io": [],
+      "data_access": [
+        "local_artifact_metadata"
+      ],
+      "discovery_role": "focused_tool"
+    },
+    "active_genome_index.assign_user_genome": {
+      "capability": "active-genome-index",
+      "namespace": "active_genome_index",
+      "description": "Assign an existing or supplied genome source to a user/profile and optionally make it that user's selected Active Genome Index.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string"
+          },
+          "nickname": {
+            "type": "string"
+          },
+          "agi_id": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "set_active": {
+            "$ref": "#/schema_fragments/properties/boolean_default_true"
+          },
+          "set_default_user": {
+            "$ref": "#/schema_fragments/properties/boolean_default_false"
+          },
+          "db": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "shared_db": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "agi_path": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "matches": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "reference_fasta": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "genotype_reference_fasta": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "genome_build": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "skill": "skills/active-genome-index/SKILL.md",
+      "area": "context",
+      "requires": [
+        "user",
+        "active_genome_index_context"
+      ],
+      "produces": [
+        "user_registry_metadata",
+        "active_genome_index"
+      ],
+      "context_optional": [
+        "agi_id",
+        "agi_path"
+      ],
+      "privacy_scope": "metadata_only",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "local_artifact_metadata"
+      ],
+      "discovery_role": "focused_tool"
+    },
+    "active_genome_index.select_user": {
+      "capability": "active-genome-index",
+      "namespace": "active_genome_index",
+      "description": "Select a user/profile for this session without granting private artifact access.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string"
+          },
+          "nickname": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "skill": "skills/active-genome-index/SKILL.md",
+      "area": "context",
+      "requires": [
+        "known_user"
+      ],
+      "produces": [
+        "context_status",
+        "user_registry_metadata"
+      ],
+      "context_optional": [],
+      "privacy_scope": "metadata_only",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "local_artifact_metadata"
+      ],
+      "discovery_role": "focused_tool"
+    },
+    "active_genome_index.set_default_user": {
+      "capability": "active-genome-index",
+      "namespace": "active_genome_index",
+      "description": "Set the default user/profile for this GENOMI_HOME.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string"
+          },
+          "nickname": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "skill": "skills/active-genome-index/SKILL.md",
+      "area": "context",
+      "requires": [
+        "known_user"
+      ],
+      "produces": [
+        "default_user"
+      ],
+      "context_optional": [],
+      "privacy_scope": "metadata_only",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "local_artifact_metadata"
+      ],
+      "discovery_role": "focused_tool"
+    },
+    "active_genome_index.clear_default_user": {
+      "capability": "active-genome-index",
+      "namespace": "active_genome_index",
+      "description": "Clear persistent default user/profile selection for this GENOMI_HOME.",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "skill": "skills/active-genome-index/SKILL.md",
+      "area": "context",
+      "requires": [],
+      "produces": [
+        "default_user"
+      ],
+      "context_optional": [],
+      "privacy_scope": "metadata_only",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "local_artifact_metadata"
+      ],
+      "discovery_role": "focused_tool"
+    },
+    "active_genome_index.rename_user": {
+      "capability": "active-genome-index",
+      "namespace": "active_genome_index",
+      "description": "Rename a user/profile nickname.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string"
+          },
+          "nickname": {
+            "type": "string"
+          },
+          "new_nickname": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "new_nickname"
+        ],
+        "additionalProperties": false
+      },
+      "skill": "skills/active-genome-index/SKILL.md",
+      "area": "context",
+      "requires": [
+        "known_user"
+      ],
+      "produces": [
+        "user_registry_metadata"
+      ],
+      "context_optional": [],
+      "privacy_scope": "metadata_only",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "local_artifact_metadata"
+      ],
+      "discovery_role": "focused_tool"
+    },
+    "active_genome_index.clear_selection": {
+      "capability": "active-genome-index",
+      "namespace": "active_genome_index",
+      "description": "Clear active user and Active Genome Index selection for this session. Shared public evidence remains usable.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "forget_active_genome_indexes": {
+            "$ref": "#/schema_fragments/properties/boolean_default_false"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "skill": "SKILL.md",
+      "area": "context",
+      "requires": [],
+      "produces": [
+        "context_status"
+      ],
+      "context_optional": [],
+      "privacy_scope": "metadata_only",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "local_artifact_metadata",
+        "public_catalog_metadata"
+      ],
+      "discovery_role": "focused_tool"
+    }
+  }
+}

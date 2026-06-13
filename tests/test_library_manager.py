@@ -1,0 +1,282 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+import urllib.error
+from pathlib import Path
+from unittest import mock
+
+from genomi.runtime.libraries import manager, registry
+
+
+def _seed(root: Path, library_id: str) -> None:
+    """Create empty files at every required path of a library so status() reports
+    it installed under a temp GENOMI_HOME."""
+    for rel in registry.get(library_id).required_paths:
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("seed", encoding="utf-8")
+
+
+class StatusAndInventoryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+
+    def test_status_missing_offline(self) -> None:
+        status = manager.status("clinvar-grch38", root=self.root)
+        self.assertFalse(status["installed"])
+        self.assertEqual(status["status"], "not_installed")
+        self.assertIn("--libraries clinvar-grch38", status["install_command"])
+        self.assertEqual(status["install_libraries"], ["clinvar-grch38"])
+
+    def test_status_installed_offline(self) -> None:
+        _seed(self.root, "gencc")
+        status = manager.status("gencc", root=self.root)
+        self.assertTrue(status["installed"])
+        self.assertEqual(status["status"], "installed")
+        self.assertEqual(status["missing_paths"], [])
+
+    def test_status_online(self) -> None:
+        status = manager.status("gnomad", root=self.root)
+        self.assertEqual(status["status"], "online")
+        self.assertTrue(status["installed"])
+        self.assertEqual(status["kind"], "online")
+        self.assertEqual(status["required_paths"], [])
+
+    def test_status_parameterized_template_is_not_installed(self) -> None:
+        status = manager.status("prs-scoring-file", root=self.root)
+        self.assertEqual(status["status"], "parameterized_template")
+        self.assertFalse(status["installed"])
+        self.assertEqual(status["install_libraries"], [])
+
+    def test_prs_scoring_file_status_is_parameterized(self) -> None:
+        status = manager.prs_scoring_file_status(
+            score_id="PGS900001",
+            genome_build="GRCh38",
+            root=self.root,
+            validation={"reason": "missing_or_invalid_manifest"},
+        )
+
+        self.assertEqual(status["library"], "PGS900001")
+        self.assertEqual(status["template_library"], "prs-scoring-file")
+        self.assertEqual(status["kind"], "parameterized")
+        self.assertFalse(status["installed"])
+        self.assertEqual(status["status"], "not_installed")
+        self.assertEqual(status["validation"]["reason"], "missing_or_invalid_manifest")
+        self.assertIn("prs.import_scoring_file", status["install_command"])
+
+    def test_prs_scoring_file_publish_reuses_valid_existing_cache(self) -> None:
+        target = self.root / "prs" / "PGS900001" / "GRCh38"
+        staging = self.root / "prs" / ".import-test"
+        target.mkdir(parents=True)
+        staging.mkdir(parents=True)
+        (target / "manifest.json").write_text("old\n", encoding="utf-8")
+        (staging / "manifest.json").write_text("new\n", encoding="utf-8")
+
+        result = manager.publish_prs_scoring_file_cache(
+            staging,
+            target,
+            force=False,
+            existing_cache_valid=lambda path: path == target,
+        )
+
+        self.assertEqual(result, "already_exists")
+        self.assertEqual((target / "manifest.json").read_text(encoding="utf-8"), "old\n")
+        self.assertTrue(staging.exists())
+
+    def test_msigdb_install_command_has_gmt_hint(self) -> None:
+        self.assertIn("--msigdb-gmt", manager.status("msigdb-hallmark", root=self.root)["install_command"])
+
+    def test_linux_only_binary_status_is_not_applicable_off_linux(self) -> None:
+        with mock.patch("genomi.runtime.libraries.manager.sys.platform", "darwin"), \
+             mock.patch("genomi.runtime.libraries.manager.platform.machine", return_value="arm64"):
+            status = manager.status("minimap2-binary", root=self.root)
+
+        self.assertEqual(status["status"], "not_applicable")
+        self.assertFalse(status["installed"])
+        self.assertIn("linux x86_64 only", status["reason"])
+
+    def test_inventory_counts(self) -> None:
+        inv = manager.inventory(root=self.root)
+        expected_count = sum(1 for spec in registry.all_specs() if spec.kind.value != "parameterized")
+        self.assertEqual(inv["summary"]["library_count"], expected_count)
+        self.assertEqual(
+            inv["summary"]["installed_count"],
+            sum(1 for item in inv["libraries"] if item["installed"]),
+        )
+        self.assertEqual(
+            inv["summary"]["missing_count"],
+            sum(1 for item in inv["libraries"] if item["status"] == "not_installed"),
+        )
+        self.assertEqual(
+            inv["summary"]["manual_source_required_count"],
+            sum(1 for item in inv["libraries"] if item["status"] == "manual_source_required"),
+        )
+        self.assertEqual(
+            inv["summary"]["not_applicable_count"],
+            sum(1 for item in inv["libraries"] if item["status"] == "not_applicable"),
+        )
+        ids = {item["library"] for item in inv["libraries"]}
+        self.assertIn("gnomad", ids)
+
+    def test_install_command_and_resolve_selection(self) -> None:
+        self.assertEqual(manager.install_command(["hpo", "gencc"]), "genomi install --libraries hpo,gencc")
+        self.assertEqual(
+            manager.resolve_selection("common-questions"),
+            ["clinvar-grch38", "hpo", "gencc", "pgs-catalog-score-metadata"],
+        )
+        self.assertEqual(len(manager.resolve_selection("everything")), 18)
+        self.assertIn("everything", manager.purposes())
+
+
+class EnsureTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+
+    def test_ensure_missing_returns_install_request(self) -> None:
+        result = manager.ensure(
+            "clinvar-grch38", intent="match", operation="clinvar.match_variants", root=self.root
+        )
+        self.assertEqual(result["status"], "requires_library_install")
+        self.assertFalse(result["tool_will_work"])
+        self.assertEqual(result["missing_library"]["library"], "clinvar-grch38")
+        self.assertIn("--libraries clinvar-grch38", result["missing_library"]["install_command"])
+        self.assertIn("install_command", result["ask_user"])
+
+    def test_ensure_present_returns_available_without_network(self) -> None:
+        _seed(self.root, "gencc")
+        with mock.patch("urllib.request.urlopen", side_effect=AssertionError("no network on hot path")):
+            result = manager.ensure("gencc", root=self.root)
+        self.assertEqual(result["status"], "available")
+        self.assertTrue(result["installed"])
+
+    def test_ensure_online_reachable(self) -> None:
+        with mock.patch("urllib.request.urlopen", return_value=mock.MagicMock()):
+            result = manager.ensure("gnomad", root=self.root)
+        self.assertEqual(result["status"], "available")
+        self.assertEqual(result["kind"], "online")
+
+    def test_ensure_online_unreachable_is_source_unavailable(self) -> None:
+        with mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("down")):
+            result = manager.ensure("pgs-catalog", root=self.root)
+        self.assertEqual(result["status"], "source_unavailable")
+        self.assertFalse(result["source_status"]["reachable"])
+
+    def test_ensure_parameterized_template_is_not_available(self) -> None:
+        result = manager.ensure("prs-scoring-file", root=self.root)
+        self.assertEqual(result["status"], "parameterized_template")
+        self.assertFalse(result["installed"])
+
+    def test_ensure_linux_only_binary_is_not_applicable_off_linux(self) -> None:
+        with mock.patch("genomi.runtime.libraries.manager.sys.platform", "darwin"), \
+             mock.patch("genomi.runtime.libraries.manager.platform.machine", return_value="arm64"):
+            result = manager.ensure("minimap2-binary", root=self.root)
+
+        self.assertEqual(result["status"], "not_applicable")
+        self.assertFalse(result["tool_will_work"])
+        self.assertIn("linux x86_64 only", result["reason"])
+
+
+class RefreshTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+
+    def test_refresh_online_is_a_noop(self) -> None:
+        self.assertEqual(manager.refresh("gnomad", root=self.root)["status"], "skipped")
+
+    def test_refresh_http_single_file_passes_through(self) -> None:
+        with mock.patch.object(
+            manager.source_fetch,
+            "refresh_or_download",
+            return_value={"status": "downloaded", "output": "x"},
+        ) as fetch:
+            result = manager.refresh("clinvar-grch38", root=self.root)
+        fetch.assert_called_once()
+        self.assertEqual(result["status"], "downloaded")
+        self.assertEqual(result["library"], "clinvar-grch38")
+
+    def test_refresh_http_multi_file_aggregates(self) -> None:
+        # HPO has two source files; the aggregate status is the strongest one.
+        with mock.patch.object(
+            manager.source_fetch,
+            "refresh_or_download",
+            side_effect=[{"status": "up_to_date"}, {"status": "downloaded"}],
+        ) as fetch:
+            result = manager.refresh("hpo", root=self.root)
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(result["status"], "downloaded")
+        self.assertEqual(result["library"], "hpo")
+
+    def test_refresh_manual_without_source_reports_required(self) -> None:
+        result = manager.refresh("msigdb-hallmark", root=self.root)
+        self.assertEqual(result["status"], "manual_source_required")
+        self.assertIn("--msigdb-gmt", result["install_command"])
+
+    def test_refresh_parameterized_template_points_to_capability_operation(self) -> None:
+        result = manager.refresh("prs-scoring-file", root=self.root)
+        self.assertEqual(result["status"], "parameterized_template")
+        self.assertIn("prs.import_scoring_file", result["reason"])
+
+    def test_refresh_manual_with_source_path_copies(self) -> None:
+        source = self.root / "h.all.symbols.gmt"
+        source.write_text("HALLMARK_X\tdesc\tGENE1\tGENE2\n", encoding="utf-8")
+        result = manager.refresh("msigdb-hallmark", root=self.root, msigdb_gmt=str(source))
+        self.assertEqual(result["status"], "completed")
+        installed = self.root / registry.get("msigdb-hallmark").required_paths[0]
+        self.assertTrue(installed.is_file())
+        self.assertIn("HALLMARK_X", installed.read_text())
+
+    def test_refresh_pinned_binary_skipped_off_linux(self) -> None:
+        with mock.patch("genomi.runtime.libraries.manager.sys.platform", "darwin"):
+            result = manager.refresh("minimap2-binary", root=self.root)
+        self.assertEqual(result["status"], "not_applicable")
+
+    def test_refresh_xlsx_uses_cached_output_when_freshness_source_unavailable(self) -> None:
+        spec = registry.get("cellmarker-human")
+        output = self.root / spec.targets[0]
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text("normalized\n", encoding="utf-8")
+        xlsx = output.with_suffix(".source.xlsx")
+        xlsx.write_bytes(b"source")
+        xlsx.with_name(xlsx.name + ".genomi-manifest.json").write_text(
+            json.dumps(
+                {
+                    "library": "cellmarker-human-source",
+                    "source_url": spec.source.urls[0],
+                    "output": str(xlsx),
+                    "etag": "previous",
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        with mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("timed out")):
+            result = manager.refresh("cellmarker-human", root=self.root)
+
+        self.assertEqual(result["status"], "cached")
+        self.assertEqual(result["freshness"], "freshness_check_unavailable")
+        self.assertFalse(result["source_status"]["reachable"])
+        self.assertEqual(result["output"], str(output))
+
+    def test_refresh_derived_ancestry_panel_passes_root_to_builder(self) -> None:
+        _seed(self.root, "ancestry-1000g-30x-grch38")
+        _seed(self.root, "liftover-chains")
+        with mock.patch(
+            "genomi.capabilities.ancestry.panel_build.build_grch37_panel_from_grch38",
+            return_value={"status": "completed", "panel_id": "1000g_30x_grch37"},
+        ) as build:
+            result = manager.refresh("ancestry-1000g-30x-grch37", force=True, root=self.root)
+        build.assert_called_once_with(force=True, root=self.root)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["library"], "ancestry-1000g-30x-grch37")
+
+
+if __name__ == "__main__":
+    unittest.main()
